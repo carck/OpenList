@@ -22,6 +22,7 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils/random"
 	log "github.com/sirupsen/logrus"
+	"golang.org/x/time/rate"
 )
 
 type Yun139 struct {
@@ -34,6 +35,7 @@ type Yun139 struct {
 	SearchCloudHost   string
 	RootPath          string
 	searchCache       *cache.KeyedCache[*model.Object]
+	limiter           *rate.Limiter
 }
 
 func (d *Yun139) Config() driver.Config {
@@ -46,6 +48,7 @@ func (d *Yun139) GetAddition() driver.Additional {
 
 func (d *Yun139) Init(ctx context.Context) error {
 	d.searchCache = cache.NewKeyedCache[*model.Object](time.Minute * 5)
+	d.limiter = rate.NewLimiter(rate.Limit(2), 1)
 	if d.ref == nil {
 		if len(d.Authorization) == 0 {
 			if d.Username != "" && d.Password != "" {
@@ -955,6 +958,9 @@ func (d *Yun139) Other(ctx context.Context, args model.OtherArgs) (interface{}, 
 }
 
 func (d *Yun139) Get(ctx context.Context, path string) (model.Obj, error) {
+	if !d.limiter.Allow() {
+		return nil, errs.NotSupport
+	}
 	switch d.Addition.Type {
 	case MetaPersonalNew:
 		return d.getPersonalNew(ctx, path)
@@ -1012,7 +1018,7 @@ func (d *Yun139) getPersonalNew(ctx context.Context, filePath string) (model.Obj
 		HashInfo: utils.NewHashInfo(utils.SHA256, item.ContentHash),
 	}
 	if strings.Contains(d.PreCachePaths, filePath) {
-		d.searchCache.SetWithTTL(filePath, &obj, time.Hour * 24 * 365)
+		d.searchCache.SetWithTTL(filePath, &obj, time.Hour*24*365)
 	} else {
 		d.searchCache.Set(filePath, &obj)
 	}
