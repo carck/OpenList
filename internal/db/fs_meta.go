@@ -326,6 +326,10 @@ func (fs *DBFS) Remove(p string) error {
 		return err
 	}
 
+	if n.Type == TypeFile {
+    	return fs.db.Delete(&FSNode{}, n.ID).Error
+	}
+
 	sql := `
 	WITH RECURSIVE subtree(id) AS (
 		SELECT id FROM fs_nodes WHERE id = ?
@@ -358,6 +362,10 @@ func (fs *DBFS) Copy(src, dst string) error {
 	dstParentID, err := fs.resolveDir(dst)
 	if err != nil {
 		return err
+	}
+
+	if srcNode.Type == TypeFile {
+    	return fs.db.Create(fs.copyNode(srcNode, dstParentID)).Error
 	}
 
 	if err := fs.db.Transaction(func(tx *gorm.DB) error {
@@ -398,13 +406,13 @@ func (fs *DBFS) loadSubtree(tx *gorm.DB, rootID int64) ([]FSNode, error) {
 	return nodes, err
 }
 
-func (fs *DBFS) copyNode(n FSNode, parentID int64, now int64) FSNode {
+func (fs *DBFS) copyNode(n *FSNode, parentID int64) FSNode {
 	return FSNode{
 		StorageID:  fs.storageID,
 		ParentID:   parentID,
 		Name:       n.Name,
 		Type:       n.Type,
-		CreateTime: now,
+		CreateTime: time.Now().Unix(),
 		ModTime:    n.ModTime,
 		Size:       n.Size,
 	}
@@ -415,13 +423,12 @@ func (fs *DBFS) cloneTree(tx *gorm.DB, nodes []FSNode, dstParentID int64) error 
 		return nil
 	}
 
-	now := time.Now().Unix()
 	idMap := make(map[int64]int64, len(nodes))
 
 	// root
 	root := nodes[0]
 
-	rootCopy := fs.copyNode(root, dstParentID, now)
+	rootCopy := fs.copyNode(&root, dstParentID)
 
 	if err := tx.Create(&rootCopy).Error; err != nil {
 		return err
@@ -435,7 +442,7 @@ func (fs *DBFS) cloneTree(tx *gorm.DB, nodes []FSNode, dstParentID int64) error 
 
 		newParentID := idMap[n.ParentID]
 
-		newNode := fs.copyNode(n, newParentID, now)
+		newNode := fs.copyNode(&n, newParentID)
 
 		if err := tx.Create(&newNode).Error; err != nil {
 			return err
