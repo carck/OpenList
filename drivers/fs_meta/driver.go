@@ -250,10 +250,6 @@ func (d *FsMeta) SyncFs(ctx context.Context, path string) error {
 }
 
 func (d *FsMeta) Other(ctx context.Context, args model.OtherArgs) (interface{}, error) {
-	storage, err := fs.GetStorage(d.RemotePath, &fs.GetStoragesArgs{})
-	if err != nil {
-		return nil, err
-	}
 	switch args.Method {
 	case "update_mod_time":
 		if secs, ok := args.Data.(int64); ok {
@@ -263,9 +259,9 @@ func (d *FsMeta) Other(ctx context.Context, args model.OtherArgs) (interface{}, 
 	case "sync_fs":
 		return nil, d.SyncFs(ctx, d.GetRootPath())
 	default:
-		return op.Other(ctx, storage, model.FsOtherArgs{
-			Path:   args.Obj.GetPath(),
-			Method: "update_mod_time",
+		return fs.Other(ctx, model.FsOtherArgs{
+			Path:   stdpath.Join(d.RemotePath, args.Obj.GetPath()),
+			Method: args.Method,
 			Data:   args.Data,
 		})
 	}
