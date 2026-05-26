@@ -232,7 +232,7 @@ func (d *FsMeta) GetDetails(ctx context.Context) (*model.StorageDetails, error) 
 }
 
 func (d *FsMeta) SyncFs(ctx context.Context, path string) error {
-	objs, err := d.List(ctx, &model.Object{Path: path}, model.ListArgs{})
+	objs, err := fs.List(ctx, stdpath.Join(d.RemotePath, path), &fs.ListArgs{})
 	if err != nil {
 		return err
 	}
