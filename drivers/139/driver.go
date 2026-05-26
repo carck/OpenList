@@ -192,7 +192,7 @@ func (d *Yun139) Link(ctx context.Context, file model.Obj, args model.LinkArgs) 
 	return &model.Link{URL: url, Expiration: &expiration}, nil
 }
 
-func (d *Yun139) MakeDir(ctx context.Context, parentDir model.Obj, dirName string) error {
+func (d *Yun139) MakeDir(ctx context.Context, parentDir model.Obj, dirName string) (model.Obj, error) {
 	var err error
 	switch d.Addition.Type {
 	case MetaPersonalNew:
@@ -204,7 +204,18 @@ func (d *Yun139) MakeDir(ctx context.Context, parentDir model.Obj, dirName strin
 			"fileRenameMode": "force_rename",
 		}
 		pathname := "/file/create"
-		_, err = d.personalPost(pathname, data, nil)
+		var resp PersonalUploadResp
+		if _, err = d.personalPost(pathname, data, &resp); err == nil {
+			return &model.Object{
+				ID:       resp.Data.FileId,
+				Path:     path.Join(parentDir.GetPath(), dirName),
+				Name:     dirName,
+				Size:     0,
+				Modified: time.Now(),
+				Ctime:    time.Now(),
+				IsFolder: true,
+			}, nil
+		}
 	case MetaPersonal:
 		data := base.Json{
 			"createCatalogExtReq": base.Json{
@@ -246,7 +257,7 @@ func (d *Yun139) MakeDir(ctx context.Context, parentDir model.Obj, dirName strin
 	default:
 		err = errs.NotImplement
 	}
-	return err
+	return nil, err
 }
 
 func (d *Yun139) Move(ctx context.Context, srcObj, dstDir model.Obj) (model.Obj, error) {
@@ -628,7 +639,7 @@ func (d *Yun139) getPartSize(size int64) int64 {
 	return 100 * utils.MB
 }
 
-func (d *Yun139) Put(ctx context.Context, dstDir model.Obj, stream model.FileStreamer, up driver.UpdateProgress) error {
+func (d *Yun139) Put(ctx context.Context, dstDir model.Obj, stream model.FileStreamer, up driver.UpdateProgress) (model.Obj, error) {
 	cacheKey := path.Join(dstDir.GetPath(), stream.GetName())
 	d.searchCache.Delete(cacheKey)
 
@@ -639,7 +650,7 @@ func (d *Yun139) Put(ctx context.Context, dstDir model.Obj, stream model.FileStr
 		if len(fullHash) != utils.SHA256.Width {
 			_, fullHash, err = streamPkg.CacheFullAndHash(stream, &up, utils.SHA256)
 			if err != nil {
-				return err
+				return nil, err
 			}
 		}
 
@@ -654,7 +665,7 @@ func (d *Yun139) Put(ctx context.Context, dstDir model.Obj, stream model.FileStr
 		partInfos := make([]PartInfo, 0, part)
 		for i := int64(0); i < part; i++ {
 			if utils.IsCanceled(ctx) {
-				return ctx.Err()
+				return nil, ctx.Err()
 			}
 			start := i * partSize
 			byteSize := min(size-start, partSize)
@@ -692,13 +703,21 @@ func (d *Yun139) Put(ctx context.Context, dstDir model.Obj, stream model.FileStr
 		var resp PersonalUploadResp
 		_, err = d.personalPost(pathname, data, &resp)
 		if err != nil {
-			return err
+			return nil, err
 		}
 
 		// 判断文件是否已存在
 		// resp.Data.Exist: true 已存在同名文件且校验相同，云端不会重复增加文件，无需手动处理冲突
 		if resp.Data.Exist {
-			return nil
+			return &model.Object{
+				ID:   resp.Data.FileId,
+				Path: path.Join(dstDir.GetPath(), stream.GetName()),
+				Name: stream.GetName(),
+				Size: size,
+				IsFolder: false,
+				Modified: time.Now(),
+				Ctime:    time.Now(),
+			}, nil
 		}
 
 		// 判断文件是否支持快传
@@ -712,7 +731,7 @@ func (d *Yun139) Put(ctx context.Context, dstDir model.Obj, stream model.FileStr
 			// 先上传前100个分片
 			err = d.uploadPersonalParts(ctx, partInfos, resp.Data.PartInfos, rateLimited, p)
 			if err != nil {
-				return err
+				return nil, err
 			}
 
 			// 如果还有剩余分片，分批获取上传地址并上传
@@ -732,11 +751,11 @@ func (d *Yun139) Put(ctx context.Context, dstDir model.Obj, stream model.FileStr
 				var moreresp PersonalUploadUrlResp
 				_, err = d.personalPost(pathname, moredata, &moreresp)
 				if err != nil {
-					return err
+					return nil, err
 				}
 				err = d.uploadPersonalParts(ctx, partInfos, moreresp.Data.PartInfos, rateLimited, p)
 				if err != nil {
-					return err
+					return nil, err
 				}
 			}
 
@@ -749,7 +768,7 @@ func (d *Yun139) Put(ctx context.Context, dstDir model.Obj, stream model.FileStr
 			}
 			_, err = d.personalPost("/file/complete", data, nil)
 			if err != nil {
-				return err
+				return nil, err
 			}
 		}
 
@@ -761,7 +780,7 @@ func (d *Yun139) Put(ctx context.Context, dstDir model.Obj, stream model.FileStr
 			// 刷新并获取文件列表
 			files, err := d.List(ctx, dstDir, model.ListArgs{Refresh: true})
 			if err != nil {
-				return err
+				return nil, err
 			}
 			// 删除旧文件
 			for _, file := range files {
@@ -770,11 +789,11 @@ func (d *Yun139) Put(ctx context.Context, dstDir model.Obj, stream model.FileStr
 					// 删除前重命名旧文件，避免仍旧冲突
 					err = d.Rename(ctx, file, stream.GetName()+random.String(4))
 					if err != nil {
-						return err
+						return nil, err
 					}
 					err = d.Remove(ctx, file)
 					if err != nil {
-						return err
+						return nil, err
 					}
 					break
 				}
@@ -785,13 +804,21 @@ func (d *Yun139) Put(ctx context.Context, dstDir model.Obj, stream model.FileStr
 					log.Debugf("[139] conflict: renaming new: %s => %s", file.GetName(), stream.GetName())
 					err = d.Rename(ctx, file, stream.GetName())
 					if err != nil {
-						return err
+						return nil, err
 					}
 					break
 				}
 			}
 		}
-		return nil
+		return &model.Object{
+			ID:   resp.Data.FileId,
+			Name: stream.GetName(),
+			Size: stream.GetSize(),
+			Path: path.Join(dstDir.GetPath(), stream.GetName()),
+			IsFolder: false,
+			Modified: time.Now(),
+			Ctime:    time.Now(),
+		}, nil
 	case MetaPersonal:
 		fallthrough
 	case MetaGroup:
@@ -801,7 +828,7 @@ func (d *Yun139) Put(ctx context.Context, dstDir model.Obj, stream model.FileStr
 		// 获取文件列表
 		files, err := d.List(ctx, dstDir, model.ListArgs{})
 		if err != nil {
-			return err
+			return nil, err
 		}
 		// 删除旧文件
 		for _, file := range files {
@@ -810,11 +837,11 @@ func (d *Yun139) Put(ctx context.Context, dstDir model.Obj, stream model.FileStr
 				// 删除前重命名旧文件，避免仍旧冲突
 				err = d.Rename(ctx, file, stream.GetName()+random.String(4))
 				if err != nil {
-					return err
+					return nil, err
 				}
 				err = d.Remove(ctx, file)
 				if err != nil {
-					return err
+					return nil, err
 				}
 				break
 			}
@@ -868,10 +895,10 @@ func (d *Yun139) Put(ctx context.Context, dstDir model.Obj, stream model.FileStr
 		log.Debugf("[139] upload request body: %+v", data)
 		_, err = d.post(pathname, data, &resp)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if resp.Data.Result.ResultCode != "0" {
-			return fmt.Errorf("get file upload url failed with result code: %s, message: %s", resp.Data.Result.ResultCode, resp.Data.Result.ResultDesc)
+			return nil, fmt.Errorf("get file upload url failed with result code: %s, message: %s", resp.Data.Result.ResultCode, resp.Data.Result.ResultDesc)
 		}
 
 		size := stream.GetSize()
@@ -885,7 +912,7 @@ func (d *Yun139) Put(ctx context.Context, dstDir model.Obj, stream model.FileStr
 		rateLimited := driver.NewLimitedUploadStream(ctx, stream)
 		for i := int64(0); i < part; i++ {
 			if utils.IsCanceled(ctx) {
-				return ctx.Err()
+				return nil, ctx.Err()
 			}
 
 			start := i * partSize
@@ -896,7 +923,7 @@ func (d *Yun139) Put(ctx context.Context, dstDir model.Obj, stream model.FileStr
 			r := io.TeeReader(limitReader, p)
 			req, err := http.NewRequestWithContext(ctx, http.MethodPost, resp.Data.UploadResult.RedirectionURL, r)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			req.Header.Set("Content-Type", "text/plain;name="+unicode(stream.GetName()))
 			req.Header.Set("contentSize", strconv.FormatInt(size, 10))
@@ -907,28 +934,28 @@ func (d *Yun139) Put(ctx context.Context, dstDir model.Obj, stream model.FileStr
 
 			res, err := base.HttpClient.Do(req)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if res.StatusCode != http.StatusOK {
 				res.Body.Close()
-				return fmt.Errorf("unexpected status code: %d", res.StatusCode)
+				return nil, fmt.Errorf("unexpected status code: %d", res.StatusCode)
 			}
 			bodyBytes, err := io.ReadAll(res.Body)
 			if err != nil {
-				return fmt.Errorf("error reading response body: %v", err)
+				return nil, fmt.Errorf("error reading response body: %v", err)
 			}
 			var result InterLayerUploadResult
 			err = xml.Unmarshal(bodyBytes, &result)
 			if err != nil {
-				return fmt.Errorf("error parsing XML: %v", err)
+				return nil, fmt.Errorf("error parsing XML: %v", err)
 			}
 			if result.ResultCode != 0 {
-				return fmt.Errorf("upload failed with result code: %d, message: %s", result.ResultCode, result.Msg)
+				return nil, fmt.Errorf("upload failed with result code: %d, message: %s", result.ResultCode, result.Msg)
 			}
 		}
-		return nil
+		return nil, nil
 	default:
-		return errs.NotImplement
+		return nil, errs.NotImplement
 	}
 }
 
@@ -1000,6 +1027,7 @@ func (d *Yun139) getPersonalNew(ctx context.Context, filePath string) (model.Obj
 	if isFolder {
 		obj = model.Object{
 			ID:       item.FileId,
+			Path:     filePath,
 			Name:     item.Name,
 			Size:     0,
 			Modified: getTime(item.UpdatedAt),
@@ -1010,6 +1038,7 @@ func (d *Yun139) getPersonalNew(ctx context.Context, filePath string) (model.Obj
 
 	obj = model.Object{
 		ID:       item.FileId,
+		Path:     filePath,
 		Name:     item.Name,
 		Size:     item.Size,
 		Modified: getTime(item.UpdatedAt),
