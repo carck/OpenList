@@ -16,9 +16,9 @@ import (
 	"time"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/conf"
-	"github.com/OpenListTeam/OpenList/v4/internal/driver"
+	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
-	"github.com/OpenListTeam/OpenList/v4/internal/op"
+	"github.com/OpenListTeam/OpenList/v4/internal/fs"
 	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 	"github.com/OpenListTeam/OpenList/v4/server/common"
 )
@@ -294,12 +294,10 @@ func patchLastModified(ctx context.Context, name string, patches []Proppatch) ([
 		patches[0].Props[0].XMLName != lastModifiedProp {
 		return nil, false, nil
 	}
-	storage, actualPath, err := op.GetStorageAndActualPath(name)
-	if err != nil {
-		return nil, false, err
-	}
-
-	if err := updateLastModifiedMeta(ctx, actualPath, storage, patches[0]); err != nil {
+	if err := updateLastModifiedMeta(ctx, name, patches[0]); err != nil {
+		if errs.IsNotSupportError(err) || errs.IsNotImplementError(err) {
+			return nil, false, nil
+		}
 		return nil, false, err
 	}
 
@@ -309,7 +307,7 @@ func patchLastModified(ctx context.Context, name string, patches []Proppatch) ([
 	}}, true, nil
 }
 
-func updateLastModifiedMeta(ctx context.Context, actualPath string, storage driver.Driver, patch Proppatch) error {
+func updateLastModifiedMeta(ctx context.Context, path string, patch Proppatch) error {
 
 	value := strings.TrimSpace(string(patch.Props[0].InnerXML))
 	if value == "" {
@@ -318,8 +316,8 @@ func updateLastModifiedMeta(ctx context.Context, actualPath string, storage driv
 	if secs, err := strconv.ParseInt(value, 10, 64); err != nil {
 		return err
 	} else {
-		_, err := op.Other(ctx, storage, model.FsOtherArgs{
-			Path:   actualPath,
+		_, err := fs.Other(ctx, model.FsOtherArgs{
+			Path:   path,
 			Method: "update_mod_time",
 			Data:   secs,
 		})
