@@ -69,8 +69,6 @@ func OpenFS(storageID uint) (*DBFS, error) {
 		storageID: storageID,
 	}
 
-	fs.children = make(map[int64]map[string]int64)
-
 	if err := fs.db.AutoMigrate(&FSNode{}); err != nil {
 		return nil, err
 	}
@@ -94,6 +92,8 @@ func (fs *DBFS) loadDirs() error {
 
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
+
+	fs.children = make(map[int64]map[string]int64)
 
 	for _, n := range nodes {
 		if fs.children[n.ParentID] == nil {
@@ -179,10 +179,6 @@ func (fs *DBFS) addDirCache(n *FSNode) {
 }
 
 func (fs *DBFS) rebuildCache() {
-	fs.mu.Lock()
-	defer fs.mu.Unlock()
-
-	fs.children = make(map[int64]map[string]int64)
 	fs.loadDirs()
 }
 
