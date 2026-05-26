@@ -86,7 +86,10 @@ func OpenFS(storageID uint) (*DBFS, error) {
 
 func (fs *DBFS) loadDirs() error {
 	var nodes []FSNode
-	if err := fs.db.Where("type = ?", TypeDir).Where("storage_id = ?", fs.storageID).Find(&nodes).Error; err != nil {
+	if err := fs.db.
+		Where("storage_id = ?", fs.storageID).
+		Where("type = ?", TypeDir).
+		Find(&nodes).Error; err != nil {
 		return err
 	}
 
@@ -153,7 +156,7 @@ func (fs *DBFS) resolveAny(p string) (*FSNode, error) {
 
 	var node FSNode
 	err = fs.db.
-		Where("parent_id = ? AND name = ?", parentID, name).
+		Where("storage_id = ? AND parent_id = ? AND name = ?", fs.storageID, parentID, name).
 		First(&node).Error
 
 	if err != nil {
@@ -178,8 +181,8 @@ func (fs *DBFS) addDirCache(n *FSNode) {
 	fs.children[n.ParentID][n.Name] = n.ID
 }
 
-func (fs *DBFS) rebuildCache() {
-	fs.loadDirs()
+func (fs *DBFS) rebuildCache() error {
+	return fs.loadDirs()
 }
 
 //////////////////////////////////////////////////////
@@ -248,7 +251,7 @@ func (fs *DBFS) List(dir string) ([]FSNode, error) {
 
 	var nodes []FSNode
 	err = fs.db.
-		Where("parent_id = ?", parentID).
+		Where("storage_id = ? AND parent_id = ?", fs.storageID, parentID).
 		Order("type ASC, name DESC").
 		Find(&nodes).Error
 
@@ -273,7 +276,7 @@ func (fs *DBFS) Rename(src, newName string) error {
 
 	// cache update (only if directory)
 	if srcNode.Type == TypeDir {
-		fs.rebuildCache()
+		return fs.rebuildCache()
 	}
 	return nil
 }
@@ -307,7 +310,7 @@ func (fs *DBFS) Move(src, dst string) error {
 
 	// cache update (only if directory)
 	if srcNode.Type == TypeDir {
-		fs.rebuildCache()
+		return fs.rebuildCache()
 	}
 
 	return nil
@@ -328,7 +331,7 @@ func (fs *DBFS) Remove(p string) error {
 		SELECT id FROM fs_nodes WHERE id = ?
 		UNION ALL
 		SELECT n.id FROM fs_nodes n
-		JOIN subtree s ON n.parent_id = s.id
+		JOIN subtree s ON n.storage_id = s.storage_id AND n.parent_id = s.id
 	)
 	DELETE FROM fs_nodes WHERE id IN (SELECT id FROM subtree);`
 
@@ -337,7 +340,7 @@ func (fs *DBFS) Remove(p string) error {
 	}
 
 	if n.Type == TypeDir {
-		fs.rebuildCache()
+		return fs.rebuildCache()
 	}
 	return nil
 }
@@ -369,7 +372,7 @@ func (fs *DBFS) Copy(src, dst string) error {
 	}
 
 	if srcNode.Type == TypeDir {
-		fs.rebuildCache()
+		return fs.rebuildCache()
 	}
 	return nil
 }
@@ -379,17 +382,17 @@ func (fs *DBFS) loadSubtree(tx *gorm.DB, rootID int64) ([]FSNode, error) {
 
 	err := tx.Raw(`
 		WITH RECURSIVE subtree AS (
-			SELECT id, parent_id, name, type, mod_time, size
+			SELECT id, parent_id, name, type, mod_time, size, 0 AS depth
 			FROM fs_nodes
 			WHERE id = ?
 
 			UNION ALL
 
-			SELECT n.id, n.parent_id, n.name, n.type, n.mod_time, n.size
+			SELECT n.id, n.parent_id, n.name, n.type, n.mod_time, n.size, s.depth + 1
 			FROM fs_nodes n
-			JOIN subtree s ON n.parent_id = s.id
+			JOIN subtree s ON n.storage_id = s.storage_id AND n.parent_id = s.id
 		)
-		SELECT * FROM subtree
+		SELECT * FROM subtree order by depth ASC, id ASC;
 	`, rootID).Scan(&nodes).Error
 
 	return nodes, err
@@ -455,7 +458,9 @@ func (fs *DBFS) Sync(folder string, nodes []model.Obj) error {
 	}
 
 	var cur []FSNode
-	if err := fs.db.Where("parent_id = ?", parentID).Find(&cur).Error; err != nil {
+	if err := fs.db.
+		Where("storage_id = ? AND parent_id = ?", fs.storageID, parentID).
+		Find(&cur).Error; err != nil {
 		return err
 	}
 
@@ -471,7 +476,7 @@ func (fs *DBFS) Sync(folder string, nodes []model.Obj) error {
 
 	now := time.Now().Unix()
 
-	fs.db.Transaction(func(tx *gorm.DB) error {
+	if err := fs.db.Transaction(func(tx *gorm.DB) error {
 		// delete
 		for name, old := range curMap {
 			if _, ok := inMap[name]; !ok {
@@ -505,11 +510,11 @@ func (fs *DBFS) Sync(folder string, nodes []model.Obj) error {
 			}
 		}
 		return nil
-	})
+	}); err != nil {
+		return err
+	}
 
-	fs.rebuildCache()
-
-	return nil
+	return fs.rebuildCache()
 }
 
 //////////////////////////////////////////////////////
