@@ -114,7 +114,7 @@ func (fs *DBFS) loadDirs() error {
 //////////////////////////////////////////////////////
 
 func (fs *DBFS) resolveDir(p string) (int64, error) {
-	parts := strings.Split(p, "/")[1:]
+	parts := strings.Split(strings.TrimPrefix(p, "/"), "/")[1:]
 
 	fs.mu.RLock()
 	defer fs.mu.RUnlock()
