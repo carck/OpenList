@@ -267,4 +267,28 @@ func (d *FileMeta) GetDetails(ctx context.Context) (*model.StorageDetails, error
 	}, nil
 }
 
+func (d *FileMeta) Other(ctx context.Context, args model.OtherArgs) (interface{}, error) {
+	storage, err := fs.GetStorage(d.RemotePath, &fs.GetStoragesArgs{})
+	if err != nil {
+		return nil, err
+	}
+	switch args.Method {
+	case "update_mod_time":
+		if secs, ok := args.Data.(int64); ok {
+			return nil, db.CreateOrUpdateFileMeta(&model.FileMeta{
+				Storage: d.Storage.ID,
+				Path:    args.Obj.GetPath(),
+				ModTime: secs,
+			})
+		}
+		return nil, errs.NotImplement
+	default:
+		return op.Other(ctx, storage, model.FsOtherArgs{
+			Path:   args.Obj.GetPath(),
+			Method: "update_mod_time",
+			Data:   args.Data,
+		})
+	}
+}
+
 var _ driver.Driver = (*FileMeta)(nil)
