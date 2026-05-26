@@ -325,12 +325,12 @@ func (fs *DBFS) Remove(p string) error {
 
 	sql := `
 	WITH RECURSIVE subtree(id) AS (
-		SELECT id FROM fsnode WHERE id = ?
+		SELECT id FROM fs_nodes WHERE id = ?
 		UNION ALL
-		SELECT n.id FROM fsnode n
+		SELECT n.id FROM fs_nodes n
 		JOIN subtree s ON n.parent_id = s.id
 	)
-	DELETE FROM fsnode WHERE id IN (SELECT id FROM subtree);`
+	DELETE FROM fs_nodes WHERE id IN (SELECT id FROM subtree);`
 
 	if err := fs.db.Exec(sql, n.ID).Error; err != nil {
 		return err
@@ -380,13 +380,13 @@ func (fs *DBFS) loadSubtree(tx *gorm.DB, rootID int64) ([]FSNode, error) {
 	err := tx.Raw(`
 		WITH RECURSIVE subtree AS (
 			SELECT id, parent_id, name, type, mod_time, size
-			FROM fsnode
+			FROM fs_nodes
 			WHERE id = ?
 
 			UNION ALL
 
 			SELECT n.id, n.parent_id, n.name, n.type, n.mod_time, n.size
-			FROM fsnode n
+			FROM fs_nodes n
 			JOIN subtree s ON n.parent_id = s.id
 		)
 		SELECT * FROM subtree
