@@ -232,20 +232,26 @@ func (d *FsMeta) GetDetails(ctx context.Context) (*model.StorageDetails, error) 
 }
 
 func (d *FsMeta) SyncFs(ctx context.Context, path string) error {
-	objs, err := fs.List(ctx, stdpath.Join(d.RemotePath, path), &fs.ListArgs{})
-	if err != nil {
-		return err
-	}
-	d.fs.Sync(path, objs)
+	q := []string{path}
 
-	for _, obj := range objs {
-		if obj.IsDir() {
-			err = d.SyncFs(ctx, obj.GetPath())
-			if err != nil {
-				return err
+	for len(q) > 0 {
+		p := q[0]
+		q = q[1:]
+
+		objs, err := fs.List(ctx, stdpath.Join(d.RemotePath, p), &fs.ListArgs{})
+		if err != nil {
+			return err
+		}
+
+		d.fs.Sync(p, objs)
+
+		for _, o := range objs {
+			if o.IsDir() {
+				q = append(q, stdpath.Join(p, o.GetName()))
 			}
 		}
 	}
+
 	return nil
 }
 
