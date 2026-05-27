@@ -67,6 +67,7 @@ func (d *FsMeta) Get(ctx context.Context, path string) (model.Obj, error) {
 	// Try to get from FS cache first
 	if node, err := d.fs.GetObject(path); err == nil {
 		obj := &model.Object{
+			ID:       node.RemoteID,
 			Path:     path,
 			Name:     node.Name,
 			Size:     node.Size,
@@ -90,6 +91,7 @@ func (d *FsMeta) Get(ctx context.Context, path string) (model.Obj, error) {
 	}
 
 	obj := &model.Object{
+		ID:       remoteObj.GetID(),
 		Path:     path,
 		Name:     remoteObj.GetName(),
 		Size:     remoteObj.GetSize(),
@@ -111,6 +113,7 @@ func (d *FsMeta) List(ctx context.Context, dir model.Obj, args model.ListArgs) (
 		result := make([]model.Obj, 0, len(nodes))
 		for _, node := range nodes {
 			obj := &model.Object{
+				ID:       node.RemoteID,
 				Path:     stdpath.Join(dir.GetPath(), node.Name),
 				Name:     node.Name,
 				Size:     node.Size,
@@ -150,8 +153,13 @@ func (d *FsMeta) MakeDir(ctx context.Context, parentDir model.Obj, dirName strin
 		return err
 	}
 
+	obj, err := fs.Get(ctx, path, &fs.GetArgs{})
+	if err != nil {
+		return err
+	}
+
 	// Also create in FS hierarchy
-	return d.fs.Mkdir(parentDir.GetPath(), dirName)
+	return d.fs.Mkdir(parentDir.GetPath(), dirName, obj.GetID())
 }
 
 func (d *FsMeta) Move(ctx context.Context, srcObj, dstDir model.Obj) error {
@@ -212,9 +220,14 @@ func (d *FsMeta) Put(ctx context.Context, dstDir model.Obj, file model.FileStrea
 		return err
 	}
 
+	remoteFile, err := op.Get(ctx, remoteStorage, stdpath.Join(dstPath, file.GetName()))
+	if err != nil {
+		return err
+	}
+
 	// Store metadata in FS
 	modTime := extractMtime(ctx, file.ModTime())
-	return d.fs.CreateFile(dstDir.GetPath(), file.GetName(), modTime.Unix(), file.GetSize())
+	return d.fs.CreateFile(dstDir.GetPath(), file.GetName(), remoteFile.GetID(), modTime.Unix(), remoteFile.GetSize())
 }
 
 func (d *FsMeta) GetDetails(ctx context.Context) (*model.StorageDetails, error) {

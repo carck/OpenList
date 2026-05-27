@@ -37,6 +37,7 @@ type FSNode struct {
 	StorageID uint   `gorm:"uniqueIndex:idx_storage_parent_name;index:idx_storage_type"`
 	ParentID  int64  `gorm:"uniqueIndex:idx_storage_parent_name"`
 	Name      string `gorm:"uniqueIndex:idx_storage_parent_name"`
+	RemoteID  string
 
 	Type NodeType `gorm:"index:idx_storage_type"`
 
@@ -144,7 +145,7 @@ func (fs *DBFS) resolveDir(p string) (int64, error) {
 
 func (fs *DBFS) resolveAny(p string) (*FSNode, error) {
 	if p == "/" {
-		return &FSNode{ID: 0, Type: TypeDir}, nil
+		return &FSNode{ID: 0, Name: "/", Type: TypeDir}, nil
 	}
 
 	parent, name := path.Split(p)
@@ -189,7 +190,7 @@ func (fs *DBFS) rebuildCache() error {
 // MKDIR
 //////////////////////////////////////////////////////
 
-func (fs *DBFS) Mkdir(parentDir, name string) error {
+func (fs *DBFS) Mkdir(parentDir, name, remoteID string) error {
 	parentID, err := fs.resolveDir(parentDir)
 	if err != nil {
 		return err
@@ -204,6 +205,7 @@ func (fs *DBFS) Mkdir(parentDir, name string) error {
 		Type:       TypeDir,
 		CreateTime: now,
 		ModTime:    now,
+		RemoteID:   remoteID,
 	}
 
 	if err := fs.db.Create(n).Error; err != nil {
@@ -218,7 +220,7 @@ func (fs *DBFS) Mkdir(parentDir, name string) error {
 // CREATE FILE
 //////////////////////////////////////////////////////
 
-func (fs *DBFS) CreateFile(parentDir, name string, modTime, size int64) error {
+func (fs *DBFS) CreateFile(parentDir, name, remoteID string, modTime, size int64) error {
 	parentID, err := fs.resolveDir(parentDir)
 	if err != nil {
 		return err
@@ -234,6 +236,7 @@ func (fs *DBFS) CreateFile(parentDir, name string, modTime, size int64) error {
 		CreateTime: now,
 		ModTime:    modTime,
 		Size:       size,
+		RemoteID:   remoteID,
 	}
 
 	return fs.db.Create(n).Error
@@ -507,6 +510,7 @@ func (fs *DBFS) Sync(folder string, nodes []model.Obj) error {
 				ModTime:    now,
 				Type:       TypeFile,
 				Size:       n.GetSize(),
+				RemoteID:   n.GetID(),
 			}
 			if n.IsDir() {
 				node.Type = TypeDir

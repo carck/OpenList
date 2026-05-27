@@ -137,6 +137,7 @@ func (d *Crypt) List(ctx context.Context, dir model.Obj, args model.ListArgs) ([
 			continue
 		}
 		objRes := &model.Object{
+			ID:       obj.GetID(),
 			Path:     stdpath.Join(remoteFullPath, obj.GetName()),
 			Name:     name,
 			Size:     size,
@@ -221,6 +222,7 @@ func (d *Crypt) Get(ctx context.Context, path string) (model.Obj, error) {
 		}
 	}
 	return &model.Object{
+		ID:       remoteObj.GetID(),
 		Path:     remoteFullPath,
 		Name:     name,
 		Size:     size,

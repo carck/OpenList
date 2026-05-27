@@ -77,6 +77,7 @@ func (d *FileMeta) Get(ctx context.Context, path string) (model.Obj, error) {
 	}
 
 	obj := &model.Object{
+		ID:       remoteObj.GetID(),
 		Path:     path,
 		Name:     remoteObj.GetName(),
 		Size:     remoteObj.GetSize(),
@@ -129,6 +130,8 @@ func (d *FileMeta) List(ctx context.Context, dir model.Obj, args model.ListArgs)
 		rawName := obj.GetName()
 		if obj.IsDir() {
 			result = append(result, &model.Object{
+				ID:       obj.GetID(),
+				Path:     obj.GetPath(),
 				Name:     rawName,
 				Size:     obj.GetSize(),
 				Modified: obj.ModTime(),
@@ -142,6 +145,7 @@ func (d *FileMeta) List(ctx context.Context, dir model.Obj, args model.ListArgs)
 		// Check for stored metadata
 		objPath := normalizePath(stdpath.Join(dir.GetPath(), rawName))
 		storedObj := &model.Object{
+			ID:       obj.GetID(),
 			Path:     objPath,
 			Name:     rawName,
 			Size:     obj.GetSize(),
