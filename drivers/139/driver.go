@@ -48,7 +48,7 @@ func (d *Yun139) GetAddition() driver.Additional {
 
 func (d *Yun139) Init(ctx context.Context) error {
 	d.searchCache = cache.NewKeyedCache[*model.Object](time.Minute * 5)
-	d.limiter = rate.NewLimiter(rate.Limit(2), 1)
+	d.limiter = rate.NewLimiter(rate.Limit(10), 1)
 	if d.ref == nil {
 		if len(d.Authorization) == 0 {
 			if d.Username != "" && d.Password != "" {
