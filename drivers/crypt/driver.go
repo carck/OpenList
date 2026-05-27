@@ -397,4 +397,12 @@ func (d *Crypt) GetDetails(ctx context.Context) (*model.StorageDetails, error) {
 	}, nil
 }
 
+func (d *Crypt) Other(ctx context.Context, args model.OtherArgs) (interface{}, error) {
+	return fs.Other(ctx, model.FsOtherArgs{
+			Path:   stdpath.Join(d.RemotePath, args.Obj.GetPath()),
+			Method: args.Method,
+			Data:   args.Data,
+		})
+}
+
 var _ driver.Driver = (*Crypt)(nil)
