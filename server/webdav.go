@@ -41,6 +41,8 @@ func WebDav(dav *gin.RouterGroup) {
 	dav.Handle("PROPPATCH", "/*path", ServeWebDAV)
 	dav.Handle("COPY", "/*path", ServeWebDAV)
 	dav.Handle("MOVE", "/*path", ServeWebDAV)
+	dav.Handle("OTHER", "/*path", ServeWebDAV)
+	dav.Handle("OTHER", "", ServeWebDAV)
 }
 
 func ServeWebDAV(c *gin.Context) {
