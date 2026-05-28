@@ -7,6 +7,7 @@ package webdav // import "golang.org/x/net/webdav"
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -88,6 +89,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		case "PROPPATCH":
 			status, err = h.handleProppatch(brw, r)
+		case "OTHER":
+			status, err = h.handleOther(brw, r)
 		}
 	}
 
@@ -286,6 +289,62 @@ func (h *Handler) handleGetHeadPost(w http.ResponseWriter, r *http.Request) (sta
 			return int(statusCode), err
 		}
 		return http.StatusInternalServerError, fmt.Errorf("webdav proxy error: %+v", err)
+	}
+	return 0, nil
+}
+
+func (h *Handler) handleOther(w http.ResponseWriter, r *http.Request) (status int, err error) {
+	reqPath, status, err := h.stripPrefix(r.URL.Path)
+	if err != nil {
+		return status, err
+	}
+	ctx := r.Context()
+	user := ctx.Value(conf.UserKey).(*model.User)
+	password, _ := ctx.Value(conf.MetaPassKey).(string)
+	reqPath, err = user.JoinPath(reqPath)
+	if err != nil {
+		return http.StatusForbidden, err
+	}
+	meta, err := op.GetNearestMeta(reqPath)
+	if err != nil && !errors.Is(errors.Cause(err), errs.MetaNotFound) {
+		return http.StatusInternalServerError, err
+	}
+	if !common.CanAccess(user, meta, reqPath, password) {
+		return http.StatusForbidden, errs.PermissionDenied
+	}
+
+	var req model.FsOtherArgs
+	if r.Body != nil {
+		defer r.Body.Close()
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			return http.StatusBadRequest, err
+		}
+		if len(body) > 0 {
+			if err := json.Unmarshal(body, &req); err != nil {
+				return http.StatusBadRequest, err
+			}
+		}
+	}
+
+	req.Path = reqPath
+	if req.Method == "" {
+		return http.StatusBadRequest, errors.New("other method is required")
+	}
+
+	res, err := fs.Other(ctx, req)
+	if err != nil {
+		return http.StatusInternalServerError, err
+	}
+	if res == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return 0, nil
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	if err := json.NewEncoder(w).Encode(res); err != nil {
+		return http.StatusInternalServerError, err
 	}
 	return 0, nil
 }
