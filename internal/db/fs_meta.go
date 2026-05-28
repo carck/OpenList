@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
+	log "github.com/sirupsen/logrus"
 	"gorm.io/gorm"
 )
 
@@ -128,11 +129,13 @@ func (fs *DBFS) resolveDir(p string) (int64, error) {
 		}
 		m := fs.children[cur]
 		if m == nil {
+			log.Errorf("%v: dir %v not found under parent id %v", p, name, cur)
 			return 0, ErrNotFound
 		}
 
 		nextID, exists := m[name]
 		if !exists {
+			log.Errorf("%v: dir %v not found under parent id %v", p, name, cur)
 			return 0, ErrNotFound
 		}
 
@@ -553,7 +556,10 @@ func (fs *DBFS) MigrateFs(id uint, prefix string) error {
 			return err
 		}
 
-		fs.UpdateModTime(path.Join(prefix, m.Path, ".bin"), m.ModTime)
+		actualPath := path.Join(prefix, m.Path) + ".bin"
+		if err := fs.UpdateModTime(actualPath, m.ModTime); err != nil {
+			log.Errorf("update mod time for %v failed, err:%v", actualPath, err)
+		}
 	}
 
 	return rows.Err()
