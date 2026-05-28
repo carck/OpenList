@@ -48,9 +48,9 @@ func GetFileMetas(paths []string, storage uint) (map[string]int64, error) {
 
 func CopyFileMeta(srcPath, dstPath string, storage uint) error {
 	return errors.WithStack(db.Exec(`
-		INSERT INTO file_metas (storage, path, mod_time)
+		INSERT INTO x_file_metas (storage, path, mod_time)
 		SELECT storage, ?, mod_time
-		FROM file_metas 
+		FROM x_file_metas 
 		WHERE storage = ? AND path = ?`,
 		dstPath, storage, srcPath).Error)
 }

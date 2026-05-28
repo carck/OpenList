@@ -13,6 +13,7 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/driver"
 	"github.com/OpenListTeam/OpenList/v4/internal/errs"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
+	"github.com/OpenListTeam/OpenList/v4/internal/op"
 )
 
 type FsMeta struct {
@@ -253,6 +254,13 @@ func (d *FsMeta) Other(ctx context.Context, args model.OtherArgs) (interface{}, 
 			return nil, err
 		}
 		return nil, d.SyncFs(ctx, root)
+	case "migrate_fs":
+		if path, ok := args.Data.(string); ok {
+			if s, actualPath, err := op.GetStorageAndActualPath(path); err == nil {
+				return nil, d.fs.MigrateFs(s.GetStorage().ID, actualPath)
+			}
+		}
+		return nil, errs.NotSupport
 	default:
 		return d.ref.Other(ctx, args)
 	}

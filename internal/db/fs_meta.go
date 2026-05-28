@@ -535,6 +535,30 @@ func (fs *DBFS) Sync(folder string, nodes []model.Obj) error {
 	return fs.rebuildCache()
 }
 
+func (fs *DBFS) MigrateFs(id uint, prefix string) error {
+	rows, err := fs.db.
+		Model(&model.FileMeta{}).
+		Where("storage = ?", id).
+		Select("path", "mod_time").
+		Rows()
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var m model.FileMeta
+
+		if err := fs.db.ScanRows(rows, &m); err != nil {
+			return err
+		}
+
+		fs.UpdateModTime(path.Join(prefix, m.Path, ".bin"), m.ModTime)
+	}
+
+	return rows.Err()
+}
+
 //////////////////////////////////////////////////////
 // PUBLIC WRAPPERS
 //////////////////////////////////////////////////////
