@@ -222,13 +222,14 @@ func (d *FsMeta) SyncFs(ctx context.Context, obj model.Obj) error {
 			return err
 		}
 
-		d.fs.Sync(p.GetPath(), objs)
-
 		for _, o := range objs {
+			o.Path = stdpath.Join(p.GetPath(), o.GetName())
 			if o.IsDir() {
 				q = append(q, o)
 			}
 		}
+
+		d.fs.Sync(p.GetPath(), objs)
 	}
 
 	return nil
