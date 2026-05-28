@@ -115,7 +115,7 @@ func (fs *DBFS) loadDirs() error {
 //////////////////////////////////////////////////////
 
 func (fs *DBFS) resolveDir(p string) (int64, error) {
-	parts := strings.Split(strings.TrimPrefix(p, "/"), "/")[1:]
+	parts := strings.Split(p, "/")
 
 	fs.mu.RLock()
 	defer fs.mu.RUnlock()
@@ -123,6 +123,9 @@ func (fs *DBFS) resolveDir(p string) (int64, error) {
 	cur := int64(0)
 
 	for _, name := range parts {
+		if name == "" {
+			continue
+		}
 		m := fs.children[cur]
 		if m == nil {
 			return 0, ErrNotFound
@@ -484,8 +487,6 @@ func (fs *DBFS) Sync(folder string, nodes []model.Obj) error {
 		inMap[n.GetName()] = n
 	}
 
-	now := time.Now().Unix()
-
 	if err := fs.db.Transaction(func(tx *gorm.DB) error {
 		// delete
 		for name, old := range curMap {
@@ -512,8 +513,8 @@ func (fs *DBFS) Sync(folder string, nodes []model.Obj) error {
 				StorageID:  fs.storageID,
 				Name:       n.GetName(),
 				ParentID:   parentID,
-				CreateTime: now,
-				ModTime:    now,
+				CreateTime: n.CreateTime().Unix(),
+				ModTime:    n.ModTime().Unix(),
 				Type:       TypeFile,
 				Size:       n.GetSize(),
 				RemoteID:   n.GetID(),
