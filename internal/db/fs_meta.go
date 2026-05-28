@@ -340,10 +340,10 @@ func (fs *DBFS) Remove(p string) error {
 	}
 
 	sql := `
-	WITH RECURSIVE subtree(id) AS (
-		SELECT id FROM x_fs_nodes WHERE id = ?
+	WITH RECURSIVE subtree(id, storage_id) AS (
+		SELECT id, storage_id FROM x_fs_nodes WHERE id = ?
 		UNION ALL
-		SELECT n.id FROM x_fs_nodes n
+		SELECT n.id, n.storage_id FROM x_fs_nodes n
 		JOIN subtree s ON n.storage_id = s.storage_id AND n.parent_id = s.id
 	)
 	DELETE FROM x_fs_nodes WHERE id IN (SELECT id FROM subtree);`
