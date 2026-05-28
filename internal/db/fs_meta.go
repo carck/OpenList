@@ -582,5 +582,6 @@ func (fs *DBFS) UpdateModTime(p string, modTime int64) error {
 
 	return fs.db.Model(&FSNode{}).
 		Where("id = ?", node.ID).
+		Where("mod_time != ?", modTime).
 		Update("mod_time", modTime).Error
 }
