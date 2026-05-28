@@ -330,7 +330,7 @@ func (fs *DBFS) Remove(p string) error {
 	}
 
 	if n.Type == TypeFile {
-    	return fs.db.Delete(&FSNode{}, n.ID).Error
+		return fs.db.Delete(&FSNode{}, n.ID).Error
 	}
 
 	sql := `
@@ -368,7 +368,7 @@ func (fs *DBFS) Copy(src, dst string) error {
 	}
 
 	if srcNode.Type == TypeFile {
-    	return fs.db.Create(fs.copyNode(srcNode, dstParentID)).Error
+		return fs.db.Create(fs.copyNode(srcNode, dstParentID)).Error
 	}
 
 	if err := fs.db.Transaction(func(tx *gorm.DB) error {
@@ -489,10 +489,16 @@ func (fs *DBFS) Sync(folder string, nodes []model.Obj) error {
 	if err := fs.db.Transaction(func(tx *gorm.DB) error {
 		// delete
 		for name, old := range curMap {
-			if _, ok := inMap[name]; !ok {
+			if node, ok := inMap[name]; !ok {
 				if err := tx.Delete(&FSNode{}, old.ID).Error; err != nil {
 					return err
 				}
+			} else if old.RemoteID != node.GetID() {
+				tx.Model(&FSNode{}).
+					Where("id = ?", old.ID).
+					Updates(map[string]any{
+						"remote_id": node.GetID(),
+					})
 			}
 		}
 
