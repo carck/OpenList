@@ -2,6 +2,7 @@ package fs_meta
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	stdpath "path"
 	"strconv"
@@ -11,16 +12,14 @@ import (
 	"github.com/OpenListTeam/OpenList/v4/internal/db"
 	"github.com/OpenListTeam/OpenList/v4/internal/driver"
 	"github.com/OpenListTeam/OpenList/v4/internal/errs"
-	"github.com/OpenListTeam/OpenList/v4/internal/fs"
 	"github.com/OpenListTeam/OpenList/v4/internal/model"
-	"github.com/OpenListTeam/OpenList/v4/internal/op"
-	"github.com/OpenListTeam/OpenList/v4/pkg/utils"
 )
 
 type FsMeta struct {
 	model.Storage
 	Addition
-	fs *db.DBFS
+	fs  *db.DBFS
+	ref *storageProxy
 }
 
 func (d *FsMeta) Config() driver.Config {
@@ -32,19 +31,22 @@ func (d *FsMeta) GetAddition() driver.Additional {
 }
 
 func (d *FsMeta) Init(ctx context.Context) error {
-	d.RemotePath = utils.FixAndCleanPath(d.RemotePath)
+	if d.ref == nil {
+		return fmt.Errorf("reference storage not initialized")
+	}
 
 	fs, err := db.OpenFS(d.Storage.ID)
 	d.fs = fs
 	return err
 }
 
-func (d *FsMeta) Drop(ctx context.Context) error {
+func (d *FsMeta) InitReference(storage driver.Driver) error {
+	d.ref = &storageProxy{storage: storage}
 	return nil
 }
 
-func (Addition) GetRootPath() string {
-	return "/"
+func (d *FsMeta) Drop(ctx context.Context) error {
+	return nil
 }
 
 func extractMtime(ctx context.Context, fallback time.Time) time.Time {
@@ -63,6 +65,10 @@ func extractMtime(ctx context.Context, fallback time.Time) time.Time {
 	return fallback
 }
 
+func (d *FsMeta) GetRoot(ctx context.Context) (model.Obj, error) {
+	return d.ref.GetRoot(ctx)
+}
+
 func (d *FsMeta) Get(ctx context.Context, path string) (model.Obj, error) {
 	// Try to get from FS cache first
 	if node, err := d.fs.GetObject(path); err == nil {
@@ -79,13 +85,7 @@ func (d *FsMeta) Get(ctx context.Context, path string) (model.Obj, error) {
 	}
 
 	// Fallback to remote storage
-	remoteStorage, remoteActualPath, err := op.GetStorageAndActualPath(d.RemotePath)
-	if err != nil {
-		return nil, err
-	}
-	remoteActualPath = stdpath.Join(remoteActualPath, path)
-
-	remoteObj, err := op.Get(ctx, remoteStorage, remoteActualPath)
+	remoteObj, err := d.ref.Get(ctx, path)
 	if err != nil {
 		return nil, err
 	}
@@ -127,45 +127,30 @@ func (d *FsMeta) List(ctx context.Context, dir model.Obj, args model.ListArgs) (
 	}
 
 	// Fallback to remote storage
-	remoteStorage, remoteActualPath, err := op.GetStorageAndActualPath(d.RemotePath)
-	if err != nil {
-		return nil, err
-	}
-
-	remoteActualDir := stdpath.Join(remoteActualPath, dir.GetPath())
-	return op.List(ctx, remoteStorage, remoteActualDir, args)
+	return d.ref.List(ctx, dir, args)
 }
 
 func (d *FsMeta) Link(ctx context.Context, file model.Obj, args model.LinkArgs) (*model.Link, error) {
-	remoteStorage, remoteActualPath, err := op.GetStorageAndActualPath(d.RemotePath)
-	if err != nil {
-		return nil, err
-	}
-	remoteActualPath = stdpath.Join(remoteActualPath, file.GetPath())
-	link, _, err := op.Link(ctx, remoteStorage, remoteActualPath, args)
-	return link, err
+	return d.ref.Link(ctx, file, args)
 }
 
 func (d *FsMeta) MakeDir(ctx context.Context, parentDir model.Obj, dirName string) error {
-	path := stdpath.Join(d.RemotePath, parentDir.GetPath(), dirName)
-	err := fs.MakeDir(ctx, path)
+	obj, err := d.ref.MakeDir(ctx, parentDir, dirName)
 	if err != nil {
 		return err
 	}
-
-	obj, err := fs.Get(ctx, path, &fs.GetArgs{})
-	if err != nil {
-		return err
-	}
-
 	// Also create in FS hierarchy
+	if obj == nil {
+		obj, err = d.ref.Get(ctx, stdpath.Join(parentDir.GetPath(), dirName))
+		if err != nil {
+			return err
+		}
+	}
 	return d.fs.Mkdir(parentDir.GetPath(), dirName, obj.GetID())
 }
 
 func (d *FsMeta) Move(ctx context.Context, srcObj, dstDir model.Obj) error {
-	src := stdpath.Join(d.RemotePath, srcObj.GetPath())
-	dst := stdpath.Join(d.RemotePath, dstDir.GetPath())
-	_, err := fs.Move(ctx, src, dst)
+	_, err := d.ref.Move(ctx, srcObj, dstDir)
 	if err != nil {
 		return err
 	}
@@ -174,20 +159,16 @@ func (d *FsMeta) Move(ctx context.Context, srcObj, dstDir model.Obj) error {
 }
 
 func (d *FsMeta) Rename(ctx context.Context, srcObj model.Obj, newName string) error {
-	oldPath := srcObj.GetPath()
-
-	err := fs.Rename(ctx, stdpath.Join(d.RemotePath, oldPath), newName)
+	_, err := d.ref.Rename(ctx, srcObj, newName)
 	if err != nil {
 		return err
 	}
 	// Update metadata path in FS
-	return d.fs.Rename(oldPath, newName)
+	return d.fs.Rename(srcObj.GetPath(), newName)
 }
 
 func (d *FsMeta) Copy(ctx context.Context, srcObj, dstDir model.Obj) error {
-	dst := stdpath.Join(d.RemotePath, dstDir.GetPath())
-	src := stdpath.Join(d.RemotePath, srcObj.GetPath())
-	_, err := fs.Copy(ctx, src, dst)
+	_, err := d.ref.Copy(ctx, srcObj, dstDir)
 	if err != nil {
 		return err
 	}
@@ -197,7 +178,7 @@ func (d *FsMeta) Copy(ctx context.Context, srcObj, dstDir model.Obj) error {
 }
 
 func (d *FsMeta) Remove(ctx context.Context, obj model.Obj) error {
-	err := fs.Remove(ctx, stdpath.Join(d.RemotePath, obj.GetPath()))
+	err := d.ref.Remove(ctx, obj)
 	if err != nil {
 		return err
 	}
@@ -207,60 +188,45 @@ func (d *FsMeta) Remove(ctx context.Context, obj model.Obj) error {
 }
 
 func (d *FsMeta) Put(ctx context.Context, dstDir model.Obj, file model.FileStreamer, up driver.UpdateProgress) error {
-	remoteStorage, remoteActualPath, err := op.GetStorageAndActualPath(d.RemotePath)
+	obj, err := d.ref.Put(ctx, dstDir, file, up)
 	if err != nil {
 		return err
 	}
 
-	dstPath := stdpath.Join(remoteActualPath, dstDir.GetPath())
-
-	// Put the file
-	err = op.Put(ctx, remoteStorage, dstPath, file, up)
-	if err != nil {
-		return err
-	}
-
-	remoteFile, err := op.Get(ctx, remoteStorage, stdpath.Join(dstPath, file.GetName()))
-	if err != nil {
-		return err
+	if obj == nil {
+		// Try to get the object if not returned by Put
+		obj, err = d.ref.Get(ctx, stdpath.Join(dstDir.GetPath(), file.GetName()))
+		if err != nil {
+			return err
+		}
 	}
 
 	// Store metadata in FS
 	modTime := extractMtime(ctx, file.ModTime())
-	return d.fs.CreateFile(dstDir.GetPath(), file.GetName(), remoteFile.GetID(), modTime.Unix(), remoteFile.GetSize())
+	return d.fs.CreateFile(dstDir.GetPath(), file.GetName(), obj.GetID(), modTime.Unix(), obj.GetSize())
 }
 
 func (d *FsMeta) GetDetails(ctx context.Context) (*model.StorageDetails, error) {
-	remoteStorage, err := fs.GetStorage(d.RemotePath, &fs.GetStoragesArgs{})
-	if err != nil {
-		return nil, errs.NotImplement
-	}
-	remoteDetails, err := op.GetStorageDetails(ctx, remoteStorage)
-	if err != nil {
-		return nil, err
-	}
-	return &model.StorageDetails{
-		DiskUsage: remoteDetails.DiskUsage,
-	}, nil
+	return d.ref.GetDetails(ctx)
 }
 
-func (d *FsMeta) SyncFs(ctx context.Context, path string) error {
-	q := []string{path}
+func (d *FsMeta) SyncFs(ctx context.Context, obj model.Obj) error {
+	q := []model.Obj{obj}
 
 	for len(q) > 0 {
 		p := q[0]
 		q = q[1:]
 
-		objs, err := fs.List(ctx, stdpath.Join(d.RemotePath, p), &fs.ListArgs{})
+		objs, err := d.ref.List(ctx, p, model.ListArgs{})
 		if err != nil {
 			return err
 		}
 
-		d.fs.Sync(p, objs)
+		d.fs.Sync(p.GetPath(), objs)
 
 		for _, o := range objs {
 			if o.IsDir() {
-				q = append(q, stdpath.Join(p, o.GetName()))
+				q = append(q, o)
 			}
 		}
 	}
@@ -276,13 +242,13 @@ func (d *FsMeta) Other(ctx context.Context, args model.OtherArgs) (interface{}, 
 		}
 		return nil, errs.NotSupport
 	case "sync_fs":
-		return nil, d.SyncFs(ctx, d.GetRootPath())
+		root, err := d.GetRoot(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return nil, d.SyncFs(ctx, root)
 	default:
-		return fs.Other(ctx, model.FsOtherArgs{
-			Path:   stdpath.Join(d.RemotePath, args.Obj.GetPath()),
-			Method: args.Method,
-			Data:   args.Data,
-		})
+		return d.ref.Other(ctx, args)
 	}
 }
 
