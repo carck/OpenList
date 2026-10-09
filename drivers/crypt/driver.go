@@ -399,7 +399,7 @@ func (d *Crypt) GetDetails(ctx context.Context) (*model.StorageDetails, error) {
 
 func (d *Crypt) Other(ctx context.Context, args model.OtherArgs) (interface{}, error) {
 	return fs.Other(ctx, model.FsOtherArgs{
-			Path:   stdpath.Join(d.RemotePath, args.Obj.GetPath()),
+			Path:   args.Obj.GetPath(),
 			Method: args.Method,
 			Data:   args.Data,
 		})
