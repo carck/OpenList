@@ -7,6 +7,7 @@ package webdav // import "golang.org/x/net/webdav"
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -487,6 +488,53 @@ func (h *Handler) handleDelete(w http.ResponseWriter, r *http.Request) (status i
 	return http.StatusNoContent, nil
 }
 
+func parseOCChecksum(value string) (utils.HashInfo, error) {
+    result := make(map[*utils.HashType]string)
+
+    if value == "" {
+        return utils.NewHashInfoByMap(result), nil
+    }
+
+    for _, item := range strings.Split(value, ",") {
+        parts := strings.SplitN(strings.TrimSpace(item), ":", 2)
+        if len(parts) != 2 {
+            return utils.HashInfo{}, errors.New("invalid OC-Checksum format")
+        }
+
+        name := strings.ToLower(strings.TrimSpace(parts[0]))
+        hashValue := strings.ToLower(strings.TrimSpace(parts[1]))
+
+        hashType, ok := utils.GetHashByName(name)
+        if !ok {
+            return utils.HashInfo{}, fmt.Errorf(
+                "unsupported checksum algorithm: %s", name,
+            )
+        }
+
+        if _, exists := result[hashType]; exists {
+            return utils.HashInfo{}, fmt.Errorf(
+                "duplicate checksum algorithm: %s", name,
+            )
+        }
+
+        if len(hashValue) != hashType.Width {
+            return utils.HashInfo{}, fmt.Errorf(
+                "invalid %s checksum length", name,
+            )
+        }
+
+        if _, err := hex.DecodeString(hashValue); err != nil {
+            return utils.HashInfo{}, fmt.Errorf(
+                "invalid %s checksum value", name,
+            )
+        }
+
+        result[hashType] = hashValue
+    }
+
+    return utils.NewHashInfoByMap(result), nil
+}
+
 func (h *Handler) handlePut(w http.ResponseWriter, r *http.Request) (status int, err error) {
 	defer func() {
 		if n, _ := io.ReadFull(r.Body, []byte{0}); n == 1 {
@@ -524,11 +572,18 @@ func (h *Handler) handlePut(w http.ResponseWriter, r *http.Request) (status int,
 			}
 		}
 	}
+
+	hashInfo, err := parseOCChecksum(r.Header.Get("OC-Checksum"))
+	if err != nil {
+		return http.StatusBadRequest, err
+	}
+
 	obj := model.Object{
 		Name:     path.Base(reqPath),
 		Size:     size,
 		Modified: h.getModTime(r),
 		Ctime:    h.getCreateTime(r),
+		HashInfo: hashInfo,
 	}
 	// Check if system file should be ignored
 	if setting.GetBool(conf.IgnoreSystemFiles) && utils.IsSystemFile(obj.Name) {
