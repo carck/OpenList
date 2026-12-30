@@ -476,7 +476,7 @@ func (h *Handler) handleDelete(w http.ResponseWriter, r *http.Request) (status i
 		return http.StatusForbidden, errs.PermissionDenied
 	}
 	removeErr, transactionErr := removeResourceWithDeadProps(ctx, reqPath, func() error {
-		return fs.Remove(ctx, reqPath)
+		return nil
 	})
 	if removeErr != nil {
 		return http.StatusMethodNotAllowed, removeErr
@@ -484,6 +484,12 @@ func (h *Handler) handleDelete(w http.ResponseWriter, r *http.Request) (status i
 	if transactionErr != nil {
 		return http.StatusInternalServerError, transactionErr
 	}
+
+	removeErr = fs.Remove(ctx, reqPath)
+	if removeErr != nil {
+		return http.StatusInternalServerError, removeErr
+	}
+
 	//fs.ClearCache(path.Dir(reqPath))
 	return http.StatusNoContent, nil
 }
